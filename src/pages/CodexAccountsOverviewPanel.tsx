@@ -24,6 +24,7 @@ import { CodexInstanceGatewaysModal } from "../components/CodexInstanceGatewaysM
 import { CodexAccountPoolHealthModal } from "../components/CodexAccountPoolHealthModal";
 import { isCodexApiKeyAccount, isCodexChatgptPlanAccount, isCodexChatCompletionsApiKeyAccount, isCodexNewApiAccount } from "../types/codex";
 import { QuickSettingsPopover } from "../components/QuickSettingsPopover";
+import { CodexApiKeyMonitorButton } from "../components/codex/CodexApiKeyMonitor";
 import { MultiSelectFilterDropdown } from "../components/MultiSelectFilterDropdown";
 import { SingleSelectFilterDropdown } from "../components/SingleSelectFilterDropdown";
 import { SingleSelectDropdown } from "../components/SingleSelectDropdown";
@@ -621,6 +622,7 @@ export function CodexAccountsOverviewPanel(
                   className={refreshingAll ? "loading-spinner" : ""}
                 />
               </button>
+              <CodexApiKeyMonitorButton />
               <ResponsiveDisclosure>
                 <button
                   type="button"

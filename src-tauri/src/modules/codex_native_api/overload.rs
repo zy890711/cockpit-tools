@@ -46,6 +46,7 @@ pub(super) fn excluded(event: &Value) -> bool {
                 code,
                 "usage_limit_reached"
                     | "insufficient_quota"
+                    | "credit_balance_exhausted"
                     | "quota_exceeded"
                     | "rate_limit_exceeded"
                     | "subscription_sharing_usage_limit_exceeded"

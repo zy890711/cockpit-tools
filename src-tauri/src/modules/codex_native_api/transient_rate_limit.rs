@@ -15,7 +15,10 @@ pub(crate) fn applies(value: &Value) -> bool {
     .any(|kind| {
         matches!(
             kind.to_ascii_lowercase().as_str(),
-            "usage_limit_reached" | "insufficient_quota" | "quota_exceeded"
+            "usage_limit_reached"
+                | "insufficient_quota"
+                | "credit_balance_exhausted"
+                | "quota_exceeded"
         )
     }) {
         return false;

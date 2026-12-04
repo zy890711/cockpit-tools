@@ -1316,6 +1316,7 @@ pub fn run() {
             commands::codex::load_codex_model_providers,
             commands::codex::save_codex_model_providers,
             commands::codex::codex_test_model_provider_connection,
+            commands::codex::codex_probe_api_key_availability,
             commands::codex::codex_model_provider_chat_test_batch,
             commands::codex::codex_cancel_model_provider_chat_test,
             commands::codex::codex_list_model_provider_models,

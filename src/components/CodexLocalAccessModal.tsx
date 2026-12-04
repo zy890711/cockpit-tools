@@ -9,6 +9,9 @@ import { useCodexMemberAuthorizationSync } from "../hooks/useCodexMemberAuthoriz
 import { codexServiceDisplayRows, codexServiceRelatedEndpointIds, getCodexServicePlanFilterKey, codexServiceOriginalAccounts } from "../utils/chatgptPlanOverview";
 import { CODEX_ACCOUNT_SERVICE_APPLIED, type CodexAccountServiceApplied } from "../utils/codexAccountServiceNavigation";
 import { CodexServiceMemberAuthorization } from "./codex/CodexServiceMemberAuthorization";
+import { CodexApiKeyHealthIcon } from "./codex/CodexApiKeyMonitor";
+import { makeApiKeyMonitorId, useApiKeyMonitorStore, type ApiKeyHealthRecord } from "../stores/useApiKeyMonitorStore";
+import { isOpenAIOfficialUsageAccount, OPENAI_OFFICIAL_USAGE_BASE_URL } from "../utils/openaiOfficialUsage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatCodexGatewayModeError } from "../utils/codexGatewayError";
 import {
@@ -309,6 +312,11 @@ export function CodexLocalAccessModal({
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<string[]>([]);
   const [restrictFreeAccounts, setRestrictFreeAccounts] = useState(true);
+  const [hideUnavailableApiKeys, setHideUnavailableApiKeys] = useState(false);
+  const apiKeyHealthRecords = useApiKeyMonitorStore((s) => s.records);
+  const apiKeyMonitorRunning = useApiKeyMonitorStore((s) => s.running);
+  const apiKeyMonitorProgress = useApiKeyMonitorStore((s) => s.progress);
+  const checkAllApiKeys = useApiKeyMonitorStore((s) => s.checkAllKeys);
   const [sessionIdentityMappingEnabled, setSessionIdentityMappingEnabled] = useState(true);
   const [sessionAffinity, setSessionAffinity] = useState(true);
   const [sessionAffinityTtlSeconds, setSessionAffinityTtlSeconds] =
@@ -854,7 +862,39 @@ export function CodexLocalAccessModal({
     [grokMemberBindingByAccountId, grokMemberRowAccountById, memberEndpointIds, selected],
   );
 
-  const visibleSelectableAccounts = selectCodexLocalAccessMemberRows({
+  const isOfficialOpenAIApiKeyAccount = useCallback((account: CodexAccount): boolean => {
+    if ((account.auth_mode ?? "").toLowerCase() !== "apikey") return false;
+    if (!account.openai_api_key?.trim()) return false;
+    return isOpenAIOfficialUsageAccount(account);
+  }, []);
+
+  const isAccountUnavailableApiKey = useCallback(
+    (account: CodexAccount, recordsMap: Record<string, ApiKeyHealthRecord> = apiKeyHealthRecords): boolean => {
+      if (!isOfficialOpenAIApiKeyAccount(account)) return false;
+      const key = (account.openai_api_key ?? "").trim();
+      const id = makeApiKeyMonitorId(OPENAI_OFFICIAL_USAGE_BASE_URL, key);
+      const status = id ? recordsMap[id]?.status : undefined;
+      return status === "quota_exhausted" || status === "invalid_key";
+    },
+    [apiKeyHealthRecords, isOfficialOpenAIApiKeyAccount],
+  );
+
+  const apiKeyMonitorCounts = useMemo(() => {
+    let total = 0;
+    let probed = 0;
+    let unavailable = 0;
+    for (const acc of localAccessAccounts) {
+      if (!isOfficialOpenAIApiKeyAccount(acc)) continue;
+      total++;
+      const id = makeApiKeyMonitorId(OPENAI_OFFICIAL_USAGE_BASE_URL, acc.openai_api_key);
+      const status = id ? apiKeyHealthRecords[id]?.status : undefined;
+      if (status) probed++;
+      if (status === "quota_exhausted" || status === "invalid_key") unavailable++;
+    }
+    return { total, probed, unavailable };
+  }, [apiKeyHealthRecords, isOfficialOpenAIApiKeyAccount, localAccessAccounts]);
+
+  const baseVisibleSelectableAccounts = selectCodexLocalAccessMemberRows({
     codexAccounts: visibleAccounts,
     grokRows: grokMemberRowAccounts,
     grokAccounts: grokMemberCandidates,
@@ -866,6 +906,13 @@ export function CodexLocalAccessModal({
     legacyGrokBindings,
     selectedEndpointIds: selected,
   });
+  const visibleSelectableAccounts = useMemo(
+    () =>
+      hideUnavailableApiKeys
+        ? baseVisibleSelectableAccounts.filter((account) => !isAccountUnavailableApiKey(account))
+        : baseVisibleSelectableAccounts,
+    [baseVisibleSelectableAccounts, hideUnavailableApiKeys, isAccountUnavailableApiKey],
+  );
   const memberPagination = usePagination({
     items: visibleSelectableAccounts,
     storageKey: buildPaginationPageSizeStorageKey("CodexLocalAccessMembers"),
@@ -882,6 +929,7 @@ export function CodexLocalAccessModal({
     memberPagination.setCurrentPage,
     memberSearchQuery,
     restrictFreeAccounts,
+    hideUnavailableApiKeys,
     memberTagFilter,
   ]);
 
@@ -1396,6 +1444,46 @@ export function CodexLocalAccessModal({
     if (membersInteractionDisabled) return;
     setMembersDraftDirty(true);
     setRestrictFreeAccounts((prev) => !prev);
+  };
+
+  const handleExcludeUnavailableApiKeys = async () => {
+    if (membersInteractionDisabled || apiKeyMonitorRunning) return;
+    setError("");
+    let latestRecords = useApiKeyMonitorStore.getState().records;
+    if (apiKeyMonitorCounts.total > 0 && apiKeyMonitorCounts.probed === 0) {
+      setNotice("正在检测 API Key 可用性，检测完成后将自动剔除无额度/无效 Key...");
+      await checkAllApiKeys();
+      latestRecords = useApiKeyMonitorStore.getState().records;
+    }
+
+    const unavailableAccounts = localAccessAccounts.filter((account) =>
+      isAccountUnavailableApiKey(account, latestRecords),
+    );
+    if (unavailableAccounts.length === 0) {
+      setNotice("当前已检测的 API Key 均可用，没有需要剔除的无额度 Key。");
+      return;
+    }
+
+    const removedIds = new Set<string>();
+    let deselectedCount = 0;
+    unavailableAccounts.forEach((account) => {
+      const ids = memberEndpointIds(account);
+      if (ids.some((id) => selected.has(id))) {
+        deselectedCount++;
+      }
+      ids.forEach((id) => removedIds.add(id));
+    });
+
+    if (deselectedCount > 0) {
+      setMembersDraftDirty(true);
+      setSelected((prev) => new Set([...prev].filter((id) => !removedIds.has(id))));
+    }
+    setHideUnavailableApiKeys(true);
+    setNotice(
+      deselectedCount > 0
+        ? `已剔除并隐藏 ${unavailableAccounts.length} 个无额度/无效 Key（取消勾选 ${deselectedCount} 个，点击“保存集合”生效）。`
+        : `已隐藏 ${unavailableAccounts.length} 个无额度/无效 Key，全选时将自动跳过它们。`,
+    );
   };
 
   const handleToggleSessionAffinity = async () => {
@@ -2910,6 +2998,19 @@ export function CodexLocalAccessModal({
                         {t("codex.localAccess.modal.restrictFreeToggle")}
                       </span>
                     </label>
+                    {apiKeyMonitorCounts.total > 0 && (
+                      <label className="codex-local-access-free-toggle">
+                        <input
+                          type="checkbox"
+                          checked={hideUnavailableApiKeys}
+                          onChange={(event) => setHideUnavailableApiKeys(event.target.checked)}
+                          disabled={membersInteractionDisabled}
+                        />
+                        <span>
+                          隐藏无额度官方 Key{apiKeyMonitorCounts.unavailable > 0 ? ` (${apiKeyMonitorCounts.unavailable})` : ""}
+                        </span>
+                      </label>
+                    )}
                     <div className="codex-local-access-session-affinity-settings">
                       <div className="codex-local-access-session-affinity-row">
                         <label className="codex-local-access-session-affinity-toggle">
@@ -3145,7 +3246,41 @@ export function CodexLocalAccessModal({
                       visibleEnabledAccounts.length === 0
                     }
                   />
-                  <div className="group-account-main" />
+                  <div className="group-account-main api-key-member-header-bar">
+                    <span className="api-key-member-header-hint">
+                      已选 {selectedVisibleCount} / {visibleEnabledAccounts.length}
+                    </span>
+                    {apiKeyMonitorCounts.total > 0 && (
+                      <div className="api-key-member-header-actions">
+                        <button
+                          type="button"
+                          className="api-key-member-action-btn"
+                          onClick={() => void checkAllApiKeys()}
+                          disabled={membersInteractionDisabled || apiKeyMonitorRunning}
+                          title="检测全部 OpenAI 官方 API Key 是否仍有额度可用（不影响中转站）"
+                        >
+                          <Activity size={13} className={apiKeyMonitorRunning ? "api-key-health-spin" : undefined} />
+                          <span>
+                            {apiKeyMonitorRunning
+                              ? `检测中 ${apiKeyMonitorProgress.completed}/${apiKeyMonitorProgress.total}`
+                              : "检测官方 Key"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="api-key-member-action-btn danger"
+                          onClick={() => void handleExcludeUnavailableApiKeys()}
+                          disabled={membersInteractionDisabled || apiKeyMonitorRunning}
+                          title="一键取消勾选并隐藏所有无额度或无效的 OpenAI 官方 Key（不影响中转站）"
+                        >
+                          <Trash2 size={13} />
+                          <span>
+                            一键剔除无额度官方 Key{apiKeyMonitorCounts.unavailable > 0 ? ` (${apiKeyMonitorCounts.unavailable})` : ""}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="group-account-list codex-local-access-member-list">
@@ -3248,6 +3383,17 @@ export function CodexLocalAccessModal({
                               >
                                 {memberLabel}
                               </button>
+                                {isOfficialOpenAIApiKeyAccount(account) && (
+                                  <CodexApiKeyHealthIcon
+                                    baseUrl={OPENAI_OFFICIAL_USAGE_BASE_URL}
+                                    apiKey={account.openai_api_key}
+                                    wireApi={account.api_wire_api}
+                                    authScheme={account.api_auth_scheme}
+                                    modelCatalog={account.api_model_catalog}
+                                    showLabel
+                                    compact
+                                  />
+                                )}
                                 {isChatGptAccount && <CodexMemberAccessMode value={memberModeFor(rowAccountId)} disabled={membersInteractionDisabled}
                                   onChange={(value) => { void chooseMemberMode(rowAccountId, value); }} />}
                               </div>

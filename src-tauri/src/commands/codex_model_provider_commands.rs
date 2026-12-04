@@ -1557,6 +1557,401 @@ pub async fn codex_test_model_provider_connection(
     })
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexApiKeyProbeResult {
+    pub status: String,
+    pub http_status: Option<u16>,
+    pub model: Option<String>,
+    pub latency_ms: u64,
+    pub message: Option<String>,
+    pub checked_at: i64,
+}
+
+fn classify_api_key_probe_error(status: u16, body: &str) -> (String, String) {
+    let parsed: Option<serde_json::Value> = serde_json::from_str(body).ok();
+    let err_code = parsed
+        .as_ref()
+        .and_then(|v| v.pointer("/error/code").and_then(|x| x.as_str()))
+        .unwrap_or("")
+        .to_lowercase();
+    let err_type = parsed
+        .as_ref()
+        .and_then(|v| v.pointer("/error/type").and_then(|x| x.as_str()))
+        .unwrap_or("")
+        .to_lowercase();
+    let err_msg = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("message"))
+                .and_then(|x| x.as_str())
+        })
+        .unwrap_or(body.trim())
+        .trim()
+        .to_string();
+
+    let combined = format!("{} {} {}", err_code, err_type, err_msg.to_lowercase());
+    let is_quota = status == 402
+        || combined.contains("insufficient_quota")
+        || combined.contains("credit_balance_exhausted")
+        || combined.contains("billing_hard_limit")
+        || combined.contains("exceeded your current quota")
+        || combined.contains("quota exceeded")
+        || combined.contains("out of credits")
+        || combined.contains("insufficient balance")
+        || combined.contains("insufficient_balance")
+        || combined.contains("credit balance is too low")
+        || combined.contains("余额不足")
+        || combined.contains("额度已用尽")
+        || combined.contains("额度不足");
+
+    let kind = if is_quota {
+        "quota_exhausted"
+    } else if status == 401
+        || combined.contains("invalid_api_key")
+        || combined.contains("incorrect api key")
+        || combined.contains("authentication_error")
+        || combined.contains("account_deactivated")
+    {
+        "invalid_key"
+    } else if status == 429 {
+        "rate_limited"
+    } else if status == 403 {
+        "invalid_key"
+    } else {
+        "error"
+    };
+
+    let short_msg: String = if err_msg.is_empty() {
+        format!("HTTP {}", status)
+    } else {
+        err_msg.chars().take(180).collect()
+    };
+    (kind.to_string(), short_msg)
+}
+
+fn build_probe_endpoint(base_url: &str, suffix: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with(suffix) {
+        return trimmed.to_string();
+    }
+    let clean_suffix = suffix.trim_start_matches('/');
+    if trimmed.ends_with("/v1") || trimmed.ends_with("/v1beta") {
+        format!("{}/{}", trimmed, clean_suffix)
+    } else if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        let path = parsed.path().trim_end_matches('/');
+        if path.is_empty() || path == "/" {
+            format!("{}/v1/{}", trimmed, clean_suffix)
+        } else {
+            format!("{}/{}", trimmed, clean_suffix)
+        }
+    } else {
+        format!("{}/v1/{}", trimmed, clean_suffix)
+    }
+}
+
+fn is_model_not_found_response(status: u16, body: &str) -> bool {
+    if status != 400 && status != 404 {
+        return false;
+    }
+    let lower = body.to_lowercase();
+    lower.contains("model_not_found")
+        || lower.contains("does not exist")
+        || lower.contains("not found")
+        || lower.contains("unsupported model")
+        || lower.contains("no available channel")
+}
+
+#[tauri::command]
+pub async fn codex_probe_api_key_availability(
+    base_url: String,
+    api_key: String,
+    wire_api: Option<String>,
+    auth_scheme: Option<String>,
+    model_catalog: Option<Vec<String>>,
+) -> Result<CodexApiKeyProbeResult, String> {
+    let checked_at = chrono::Utc::now().timestamp_millis();
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Ok(CodexApiKeyProbeResult {
+            status: "invalid_key".to_string(),
+            http_status: None,
+            model: None,
+            latency_ms: 0,
+            message: Some("API Key 为空".to_string()),
+            checked_at,
+        });
+    }
+
+    let raw_base = base_url.trim();
+    let effective_base = if raw_base.is_empty() {
+        "https://api.openai.com/v1"
+    } else {
+        raw_base
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("CREATE_HTTP_CLIENT_FAILED: {}", e))?;
+
+    let is_openai_official = openai_usage::is_official_base_url(effective_base);
+    let normalized_wire = normalize_model_provider_wire_api(wire_api.as_deref(), effective_base);
+    let catalog: Vec<String> = model_catalog
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+
+    let started = std::time::Instant::now();
+
+    if normalized_wire == "anthropic" && !is_openai_official {
+        let model = catalog
+            .iter()
+            .find(|m| m.to_lowercase().contains("haiku"))
+            .or_else(|| catalog.first())
+            .cloned()
+            .unwrap_or_else(|| "claude-haiku-4-5".to_string());
+        let url = build_probe_endpoint(effective_base, "/messages");
+        let payload = serde_json::json!({
+            "model": model,
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "."}]
+        });
+        let req = crate::modules::codex_provider_protocol::authenticate_provider_request(
+            client.post(&url),
+            "anthropic",
+            auth_scheme.as_deref(),
+            key,
+        )
+        .header("anthropic-version", "2023-06-01")
+        .json(&payload);
+        return match req.send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                let latency_ms = started.elapsed().as_millis() as u64;
+                if resp.status().is_success() {
+                    Ok(CodexApiKeyProbeResult {
+                        status: "available".to_string(),
+                        http_status: Some(code),
+                        model: Some(model),
+                        latency_ms,
+                        message: None,
+                        checked_at: chrono::Utc::now().timestamp_millis(),
+                    })
+                } else {
+                    let body = resp.text().await.unwrap_or_default();
+                    let (kind, msg) = classify_api_key_probe_error(code, &body);
+                    Ok(CodexApiKeyProbeResult {
+                        status: kind,
+                        http_status: Some(code),
+                        model: Some(model),
+                        latency_ms,
+                        message: Some(msg),
+                        checked_at: chrono::Utc::now().timestamp_millis(),
+                    })
+                }
+            }
+            Err(err) => Ok(CodexApiKeyProbeResult {
+                status: "error".to_string(),
+                http_status: None,
+                model: Some(model),
+                latency_ms: started.elapsed().as_millis() as u64,
+                message: Some(err.to_string().chars().take(180).collect()),
+                checked_at: chrono::Utc::now().timestamp_millis(),
+            }),
+        };
+    }
+
+    // OpenAI Official: use cheapest chat/completions model with minimal tokens to accurately detect insufficient_quota.
+    if is_openai_official || normalized_wire == "chat_completions" {
+        let mut candidates: Vec<String> = Vec::new();
+        if is_openai_official {
+            candidates.extend(
+                ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini", "gpt-5.4-mini"]
+                    .into_iter()
+                    .map(ToString::to_string),
+            );
+        } else {
+            if let Some(mini) = catalog.iter().find(|m| {
+                let l = m.to_lowercase();
+                l.contains("mini") || l.contains("flash")
+            }) {
+                candidates.push(mini.clone());
+            }
+            if let Some(first) = catalog.first() {
+                if !candidates.contains(first) {
+                    candidates.push(first.clone());
+                }
+            }
+            if candidates.is_empty() {
+                candidates.push("gpt-4o-mini".to_string());
+                candidates.push("gpt-5.4-mini".to_string());
+            }
+        }
+
+        let url = if is_openai_official {
+            "https://api.openai.com/v1/chat/completions".to_string()
+        } else {
+            build_probe_endpoint(effective_base, "/chat/completions")
+        };
+
+        let mut last_result: Option<CodexApiKeyProbeResult> = None;
+        for model in candidates {
+            let is_new_reasoning = model.starts_with("gpt-5")
+                || model.starts_with("o1")
+                || model.starts_with("o3")
+                || model.starts_with("o4");
+            let payload = if is_new_reasoning {
+                serde_json::json!({
+                    "model": model,
+                    "messages": [{"role": "user", "content": "."}],
+                    "max_completion_tokens": 16
+                })
+            } else {
+                serde_json::json!({
+                    "model": model,
+                    "messages": [{"role": "user", "content": "."}],
+                    "max_tokens": 1
+                })
+            };
+            let req = client
+                .post(&url)
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {}", key))
+                .json(&payload);
+            match req.send().await {
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    let latency_ms = started.elapsed().as_millis() as u64;
+                    if resp.status().is_success() {
+                        return Ok(CodexApiKeyProbeResult {
+                            status: "available".to_string(),
+                            http_status: Some(code),
+                            model: Some(model),
+                            latency_ms,
+                            message: None,
+                            checked_at: chrono::Utc::now().timestamp_millis(),
+                        });
+                    }
+                    let body = resp.text().await.unwrap_or_default();
+                    let (kind, msg) = classify_api_key_probe_error(code, &body);
+                    let res = CodexApiKeyProbeResult {
+                        status: kind.clone(),
+                        http_status: Some(code),
+                        model: Some(model),
+                        latency_ms,
+                        message: Some(msg),
+                        checked_at: chrono::Utc::now().timestamp_millis(),
+                    };
+                    if kind == "error" && is_model_not_found_response(code, &body) {
+                        last_result = Some(res);
+                        continue;
+                    }
+                    return Ok(res);
+                }
+                Err(err) => {
+                    return Ok(CodexApiKeyProbeResult {
+                        status: "error".to_string(),
+                        http_status: None,
+                        model: Some(model),
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        message: Some(err.to_string().chars().take(180).collect()),
+                        checked_at: chrono::Utc::now().timestamp_millis(),
+                    });
+                }
+            }
+        }
+        if let Some(res) = last_result {
+            return Ok(res);
+        }
+    }
+
+    // Third-party Responses API providers
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(mini) = catalog.iter().find(|m| {
+        let l = m.to_lowercase();
+        l.contains("mini") || l.contains("flash")
+    }) {
+        candidates.push(mini.clone());
+    }
+    if let Some(first) = catalog.first() {
+        if !candidates.contains(first) {
+            candidates.push(first.clone());
+        }
+    }
+    if candidates.is_empty() {
+        candidates.push("gpt-5.4-mini".to_string());
+        candidates.push("gpt-4o-mini".to_string());
+    }
+
+    let url = build_probe_endpoint(effective_base, "/responses");
+    let mut last_result: Option<CodexApiKeyProbeResult> = None;
+    for model in candidates {
+        let payload = serde_json::json!({
+            "model": model,
+            "input": ".",
+            "max_output_tokens": 16,
+            "stream": false
+        });
+        let req = client
+            .post(&url)
+            .header(reqwest::header::AUTHORIZATION, format!("Bearer {}", key))
+            .json(&payload);
+        match req.send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                let latency_ms = started.elapsed().as_millis() as u64;
+                if resp.status().is_success() {
+                    return Ok(CodexApiKeyProbeResult {
+                        status: "available".to_string(),
+                        http_status: Some(code),
+                        model: Some(model),
+                        latency_ms,
+                        message: None,
+                        checked_at: chrono::Utc::now().timestamp_millis(),
+                    });
+                }
+                let body = resp.text().await.unwrap_or_default();
+                let (kind, msg) = classify_api_key_probe_error(code, &body);
+                let res = CodexApiKeyProbeResult {
+                    status: kind.clone(),
+                    http_status: Some(code),
+                    model: Some(model),
+                    latency_ms,
+                    message: Some(msg),
+                    checked_at: chrono::Utc::now().timestamp_millis(),
+                };
+                if kind == "error" && is_model_not_found_response(code, &body) {
+                    last_result = Some(res);
+                    continue;
+                }
+                return Ok(res);
+            }
+            Err(err) => {
+                return Ok(CodexApiKeyProbeResult {
+                    status: "error".to_string(),
+                    http_status: None,
+                    model: Some(model),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    message: Some(err.to_string().chars().take(180).collect()),
+                    checked_at: chrono::Utc::now().timestamp_millis(),
+                });
+            }
+        }
+    }
+
+    Ok(last_result.unwrap_or(CodexApiKeyProbeResult {
+        status: "error".to_string(),
+        http_status: None,
+        model: None,
+        latency_ms: started.elapsed().as_millis() as u64,
+        message: Some("没有可用的测试模型".to_string()),
+        checked_at: chrono::Utc::now().timestamp_millis(),
+    }))
+}
+
 #[tauri::command]
 pub async fn codex_model_provider_chat_test_batch(
     app: AppHandle,

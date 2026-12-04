@@ -220,6 +220,7 @@ pub(crate) fn upstream_error_metadata_status(status: u16, value: &Value) -> (Opt
                 | "chatpass_v2_scope_not_authorized"
                 | "chatpass_v2_invalid_authorization_context"
                 | "insufficient_quota"
+                | "credit_balance_exhausted"
                 | "invalid_grant"
                 | "reauthorization_required"
                 | "account_deactivated"

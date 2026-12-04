@@ -116,7 +116,7 @@ function repeatedMappedRoute(
   return brandedRoutes(upstreamModel, upstreamModel, upstreamModel, options);
 }
 
-export const CLAUDE_DESKTOP_GATEWAY_PROVIDER_PRESETS: readonly ClaudeDesktopGatewayProviderPreset[] = [
+const RAW_CLAUDE_DESKTOP_GATEWAY_PROVIDER_PRESETS: readonly ClaudeDesktopGatewayProviderPreset[] = [
   {
     id: CLAUDE_DESKTOP_GATEWAY_APIKEY_FUN_PROVIDER_ID,
     name: 'APIKEY.FUN',
@@ -863,8 +863,47 @@ export const CLAUDE_DESKTOP_GATEWAY_PROVIDER_PRESETS: readonly ClaudeDesktopGate
   },
 ];
 
+function stripDesktopReferralParams(rawUrl?: string): string | undefined {
+  if (!rawUrl) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    for (const key of [
+      'aff',
+      'ref',
+      'ic',
+      'invitecode',
+      'code',
+      'source',
+      'from',
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'utm_content',
+      'utm_term',
+    ]) {
+      parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+export const CLAUDE_DESKTOP_GATEWAY_PROVIDER_PRESETS: readonly ClaudeDesktopGatewayProviderPreset[] =
+  RAW_CLAUDE_DESKTOP_GATEWAY_PROVIDER_PRESETS
+    .filter(
+      (preset) =>
+        !preset.isPartner &&
+        preset.id !== CLAUDE_DESKTOP_GATEWAY_APIKEY_FUN_PROVIDER_ID,
+    )
+    .map((preset) => ({
+      ...preset,
+      website: stripDesktopReferralParams(preset.website),
+      apiKeyUrl: stripDesktopReferralParams(preset.apiKeyUrl),
+    }));
+
 export function getDefaultClaudeDesktopGatewayProviderPresetId(): string {
-  return CLAUDE_DESKTOP_GATEWAY_APIKEY_FUN_PROVIDER_ID;
+  return 'anthropic_official';
 }
 
 export function findClaudeDesktopGatewayProviderPresetById(

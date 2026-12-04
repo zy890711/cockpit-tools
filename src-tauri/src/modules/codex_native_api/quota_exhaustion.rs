@@ -20,6 +20,7 @@ pub(super) fn code(value: &Value) -> Option<&'static str> {
         .find_map(|code| match code.trim() {
             "usage_limit_reached" => Some("usage_limit_reached"),
             "insufficient_quota" => Some("insufficient_quota"),
+            "credit_balance_exhausted" => Some("credit_balance_exhausted"),
             "quota_exceeded" => Some("quota_exceeded"),
             "subscription_sharing_usage_limit_exceeded" => {
                 Some("subscription_sharing_usage_limit_exceeded")
@@ -55,9 +56,14 @@ pub(super) fn record<'a>(
                     .observe_official_failure(route, &route.model, &failure)
                     .await;
             } else {
+                let effective_retry_after = if code == "credit_balance_exhausted" {
+                    retry_after.or(Some(Duration::from_secs(1800)))
+                } else {
+                    retry_after
+                };
                 state
                     .host
-                    .route_quota_exhausted(route, status, retry_after)
+                    .route_quota_exhausted(route, status, effective_retry_after)
                     .await;
             }
         };

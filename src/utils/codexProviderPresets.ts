@@ -58,7 +58,7 @@ export const OPENCODE_GO_CODEX_MODEL_CATALOG = [...opencodeGoCatalog.legacyModel
 
 const COCKPIT_API_HIDDEN_BASE_URLS = [COCKPIT_API_BASE_URL] as const;
 
-export const CODEX_API_PROVIDER_PRESETS: readonly CodexApiProviderPreset[] = [
+const RAW_CODEX_API_PROVIDER_PRESETS: readonly CodexApiProviderPreset[] = [
   {
     id: "openai_official",
     name: "OpenAI Official",
@@ -515,6 +515,46 @@ export const CODEX_API_PROVIDER_PRESETS: readonly CodexApiProviderPreset[] = [
     apiKeyUrl: "https://console.trymorse.ai",
   },
 ];
+
+function stripReferralParams(rawUrl?: string): string | undefined {
+  if (!rawUrl) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    for (const key of [
+      "aff",
+      "ref",
+      "ic",
+      "invitecode",
+      "code",
+      "source",
+      "from",
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_content",
+      "utm_term",
+    ]) {
+      parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+export const CODEX_API_PROVIDER_PRESETS: readonly CodexApiProviderPreset[] =
+  RAW_CODEX_API_PROVIDER_PRESETS
+    .filter(
+      (preset) =>
+        !preset.isPartner &&
+        preset.id !== COCKPIT_API_PROVIDER_ID &&
+        preset.id !== "apikey_fun",
+    )
+    .map((preset) => ({
+      ...preset,
+      website: stripReferralParams(preset.website),
+      apiKeyUrl: stripReferralParams(preset.apiKeyUrl),
+    }));
 
 function normalizeCodexProviderBaseUrl(value: string): string | null {
   const trimmed = value.trim();

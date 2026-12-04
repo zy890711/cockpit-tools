@@ -4,6 +4,7 @@ import { canShowCodexProviderBalance } from "../../utils/codexDeepSeekAccess";
 import { ModelProviderUsagePanel } from "../model-provider/ModelProviderUsagePanel";
 import { presentNewApiQuota, resolveNewApiQuotaSnapshot } from "../../services/modelProviderUsageService";
 import { OpenAIOfficialUsagePanel } from './OpenAIOfficialUsagePanel';
+import { CodexApiKeyHealthIcon, CodexApiKeyMonitorButton } from './CodexApiKeyMonitor';
 import { currentOpenAIUsageState, isOpenAIOfficialUsageUrl } from '../../utils/openaiOfficialUsage';
 import { currentCustomProviderUsageState } from '../../utils/codexCustomProviderUsage';
 import { ModalErrorMessage } from "../ModalErrorMessage";
@@ -290,6 +291,7 @@ export function CodexModelProviderManagerView(props: CodexModelProviderManagerVi
           </ResponsiveDisclosure>
         </div>
         <div className="toolbar-right">
+          <CodexApiKeyMonitorButton />
           <button
             className="btn btn-secondary icon-only"
             onClick={() => void refreshAllProviderUsage()}
@@ -506,6 +508,15 @@ export function CodexModelProviderManagerView(props: CodexModelProviderManagerVi
                         <span className="codex-login-subline">
                           {selectedApiKeyLine}
                         </span>
+                        <CodexApiKeyHealthIcon
+                          baseUrl={provider.baseUrl}
+                          apiKey={primaryApiKey.apiKey}
+                          wireApi={provider.wireApi}
+                          authScheme={provider.authScheme}
+                          modelCatalog={primaryApiKey.modelCatalog ?? provider.modelCatalog}
+                          showLabel
+                          compact
+                        />
                         <button
                           type="button"
                           className="codex-provider-inline-icon-btn"
@@ -1608,6 +1619,16 @@ export function CodexModelProviderManagerView(props: CodexModelProviderManagerVi
                       }}
                     >
                       <span>{resolveProviderApiKeyLabel(item, provider.name, unnamedKeyLabel)}</span>
+                      <CodexApiKeyHealthIcon
+                        baseUrl={provider.baseUrl}
+                        apiKey={item.apiKey}
+                        wireApi={provider.wireApi}
+                        authScheme={provider.authScheme}
+                        modelCatalog={item.modelCatalog ?? provider.modelCatalog}
+                        showLabel
+                        compact
+                        asSpan
+                      />
                     </button>
                   ))}
                 </div>

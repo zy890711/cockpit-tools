@@ -643,7 +643,7 @@ const CC_SWITCH_DIRECT_CLAUDE_PROVIDER_PRESETS: readonly ClaudeApiProviderPreset
   }),
 ];
 
-export const CLAUDE_API_PROVIDER_PRESETS: readonly ClaudeApiProviderPreset[] = [
+const RAW_CLAUDE_API_PROVIDER_PRESETS: readonly ClaudeApiProviderPreset[] = [
   {
     id: CLAUDE_APIKEY_FUN_PROVIDER_ID,
     name: 'APIKEY.FUN',
@@ -743,6 +743,44 @@ export const CLAUDE_API_PROVIDER_PRESETS: readonly ClaudeApiProviderPreset[] = [
   ...CC_SWITCH_DIRECT_CLAUDE_PROVIDER_PRESETS,
 ];
 
+function stripClaudeReferralParams(rawUrl?: string): string | undefined {
+  if (!rawUrl) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    for (const key of [
+      'aff',
+      'ref',
+      'ic',
+      'invitecode',
+      'code',
+      'source',
+      'from',
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'utm_content',
+      'utm_term',
+    ]) {
+      parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+export const CLAUDE_API_PROVIDER_PRESETS: readonly ClaudeApiProviderPreset[] =
+  RAW_CLAUDE_API_PROVIDER_PRESETS
+    .filter(
+      (preset) =>
+        !preset.isPartner && preset.id !== CLAUDE_APIKEY_FUN_PROVIDER_ID,
+    )
+    .map((preset) => ({
+      ...preset,
+      website: stripClaudeReferralParams(preset.website),
+      apiKeyUrl: stripClaudeReferralParams(preset.apiKeyUrl),
+    }));
+
 export function findClaudeApiProviderPresetById(
   id?: string | null,
 ): ClaudeApiProviderPreset | null {
@@ -789,5 +827,5 @@ export function inferClaudeApiKeyField(
 }
 
 export function getDefaultClaudeApiProviderPresetId(): string {
-  return CLAUDE_APIKEY_FUN_PROVIDER_ID;
+  return 'anthropic_official';
 }

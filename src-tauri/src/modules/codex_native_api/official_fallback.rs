@@ -49,6 +49,7 @@ pub(super) fn normalize_sharing_quota_error(value: &mut Value) -> bool {
                             | "usage_limit_error"
                             | "usage_limit_reached"
                             | "insufficient_quota"
+                            | "credit_balance_exhausted"
                             | "quota_exceeded"
                             | "subscription_sharing_usage_limit_exceeded"
                     )

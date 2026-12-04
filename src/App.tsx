@@ -37,6 +37,7 @@ import { CodexCliDaemonNotice } from './components/CodexCliDaemonNotice';
 import { CodexInstanceLaunchProgressModal } from './components/CodexInstanceLaunchProgressModal';
 import { CodexPelicanHost } from './components/codex/pelican/CodexPelicanHost';
 import { AnnouncementHost } from './components/AnnouncementCenter';
+import { ApiKeyMonitorHost } from './components/codex/CodexApiKeyMonitor';
 import { TopCenterPromoBanner } from './components/TopCenterPromoBanner';
 import type { QuickSettingsType } from './components/QuickSettingsPopover';
 import { useMainWindowNavigation } from './hooks/useMainWindowNavigation';
@@ -863,8 +864,6 @@ function MainApp() {
   useEffect(() => {
     void import('./services/mfaRecoveryService')
       .then(({ startMfaRecovery }) => startMfaRecovery())
-      .then(() => import('./services/apiKeyFunVault'))
-      .then(({ initializeApiKeyFunVault }) => initializeApiKeyFunVault())
       .catch(() => console.warn('[Storage] Could not initialize saved credentials'));
     void hydrateUserMemory().then((memory) => {
       const store = useSideNavLayoutStore.getState();
@@ -3810,6 +3809,7 @@ function MainApp() {
       />
 
       <AnnouncementHost onNavigate={setPage} />
+      <ApiKeyMonitorHost />
 
       {sideNavLayoutMode !== 'classic' && (
         <button
