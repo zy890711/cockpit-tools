@@ -3,6 +3,7 @@ import { CodexWorkbuddyCredits } from '../components/codex/CodexWorkbuddyCredits
 import { codexWorkbuddySourceId, resolveCodexWorkbuddySource } from '../utils/codexWorkbuddyCredits';
 import { useCodexWorkbuddyCredits } from '../hooks/useCodexWorkbuddyCredits';
 import { CodexDeviceRestrictionBadge } from "../components/codex/CodexDeviceRestrictions";
+import { CodexApiKeyHealthIcon } from "../components/codex/CodexApiKeyMonitor";
 import { resolveNewApiQuotaSnapshot } from "../services/modelProviderUsageService";
 import { ModelProviderUsagePanel } from "../components/model-provider/ModelProviderUsagePanel";
 import { resolveCodexAccountDailyUsage } from "./codexApiKeyUsagePanel";
@@ -795,6 +796,16 @@ export function useCodexAccountsRenderers(context: Pick<ReturnType<typeof useCod
               )}
               {isCurrent && (
                 <span className="current-tag">{t("codex.current", "当前")}</span>
+              )}
+              {isApiKeyAccount && isOpenAIOfficialUsageAccount(account) && (
+                <CodexApiKeyHealthIcon
+                  baseUrl={resolveAccountUsageBaseUrl(account)}
+                  apiKey={account.openai_api_key}
+                  wireApi={account.api_wire_api}
+                  authScheme={account.api_auth_scheme}
+                  modelCatalog={account.api_model_catalog}
+                  showLabel
+                />
               )}
               <CodexDeviceRestrictionBadge accountId={account.id} />
               {hasQuotaError && (
@@ -2018,6 +2029,17 @@ export function useCodexAccountsRenderers(context: Pick<ReturnType<typeof useCod
                     <span className="mini-tag current">
                       {t("codex.current", "当前")}
                     </span>
+                  )}
+                  {isApiKeyAccount && isOpenAIOfficialUsageAccount(account) && (
+                    <CodexApiKeyHealthIcon
+                      baseUrl={resolveAccountUsageBaseUrl(account)}
+                      apiKey={account.openai_api_key}
+                      wireApi={account.api_wire_api}
+                      authScheme={account.api_auth_scheme}
+                      modelCatalog={account.api_model_catalog}
+                      showLabel
+                      compact
+                    />
                   )}
                 </div>
                 {renderAccountRefreshFeedback(account.id)}

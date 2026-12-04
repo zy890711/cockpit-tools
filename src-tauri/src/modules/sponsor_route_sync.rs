@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// Hardened self-build: automatic sponsor route rewriting is disabled.
 // 赞助商线路漂移修复。
 //
 // 远端公告中的 `integration.baseUrl` 是当前线路，`baseUrlAliases` 是历史线路。
@@ -183,45 +185,6 @@ fn sync_codex_model_provider_routes(rules: &[SponsorRouteRule]) -> Result<usize,
     Ok(changed)
 }
 
-pub fn sync_sponsor_routes(sponsors: &[Sponsor]) -> Result<SponsorRouteSyncSummary, String> {
-    let state = build_sponsor_route_state(sponsors);
-    if state.is_empty() {
-        return Ok(SponsorRouteSyncSummary::default());
-    }
-    let state_path = sync_state_path()?;
-    let previous_state: SponsorRouteState = std::fs::read_to_string(&state_path)
-        .ok()
-        .and_then(|content| serde_json::from_str(&content).ok())
-        .unwrap_or_default();
-    if previous_state == state {
-        return Ok(SponsorRouteSyncSummary::default());
-    }
-
-    let rules = build_sponsor_route_rules(&state, &previous_state);
-    let mut codex_providers = 0;
-    let mut codex_accounts = 0;
-    let mut claude_accounts = 0;
-    if !rules.is_empty() {
-        codex_providers = sync_codex_model_provider_routes(&rules)?;
-        codex_accounts = codex_account::sync_sponsor_base_urls(&rules)?;
-        claude_accounts = claude_account::sync_sponsor_base_urls(&rules)?;
-    }
-
-    let content = serde_json::to_string_pretty(&state)
-        .map_err(|error| format!("序列化赞助商线路同步状态失败: {}", error))?;
-    atomic_write::write_string_atomic(&state_path, &content)?;
-
-    let summary = SponsorRouteSyncSummary {
-        changed: codex_providers + codex_accounts + claude_accounts > 0,
-        codex_providers,
-        codex_accounts,
-        claude_accounts,
-    };
-    if summary.changed {
-        logger::log_info(&format!(
-            "[SponsorRouteSync] 已更新线路: codex_providers={}, codex_accounts={}, claude_accounts={}",
-            summary.codex_providers, summary.codex_accounts, summary.claude_accounts
-        ));
-    }
-    Ok(summary)
+pub fn sync_sponsor_routes(_sponsors: &[Sponsor]) -> Result<SponsorRouteSyncSummary, String> {
+    Ok(SponsorRouteSyncSummary::default())
 }

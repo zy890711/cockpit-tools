@@ -837,7 +837,7 @@ fn default_global_proxy_no_proxy() -> String {
     "127.0.0.1,localhost,::1".to_string()
 }
 fn default_diagnostics_error_reporting_enabled() -> bool {
-    true
+    false
 }
 fn default_diagnostics_error_reporting_debug() -> bool {
     false
@@ -1283,7 +1283,7 @@ fn default_codex_hide_relay_quota() -> bool {
     false
 }
 fn default_top_right_ad_visible() -> bool {
-    true
+    false
 }
 fn default_antigravity_dual_switch_no_restart_enabled() -> bool {
     false

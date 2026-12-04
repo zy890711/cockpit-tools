@@ -449,7 +449,15 @@ pub async fn update_api_key_bound_oauth_account(
 
     if is_current {
         let codex_home = get_codex_home();
-        crate::modules::codex_local_access::stop_provider_gateways_for_profile(&codex_home).await;
+        if tokio::time::timeout(
+            Duration::from_secs(12),
+            crate::modules::codex_local_access::stop_provider_gateways_for_profile(&codex_home),
+        )
+        .await
+        .is_err()
+        {
+            logger::log_warn("[Codex OAuth Bind] 停止网关超时（12s），继续写入本地配置");
+        }
         write_prepared_account_bundle_to_dir(&codex_home, &account)?;
     }
 
@@ -467,28 +475,35 @@ async fn update_api_key_bound_oauth_account_with_bound(
         .map(|current_id| current_id == account.id)
         .unwrap_or(false);
     let token_lock = codex_token_lock_for(&bound_account.id);
-    let _token_guard = token_lock.lock().await;
-    let _file_guard =
-        acquire_codex_token_refresh_file_lock(&bound_account.id, "api-key-bind").await?;
+    let _token_guard = tokio::time::timeout(Duration::from_secs(15), token_lock.lock())
+        .await
+        .map_err(|_| "获取 OAuth 令牌内存锁超时（15s），请稍后重试".to_string())?;
+    let _file_guard = tokio::time::timeout(
+        Duration::from_secs(15),
+        acquire_codex_token_refresh_file_lock(&bound_account.id, "api-key-bind"),
+    )
+    .await
+    .map_err(|_| "获取 OAuth 令牌文件锁超时（15s），请稍后重试".to_string())??;
 
     // 与普通请求共用同一套 authority 同步和 refresh 逻辑，但不在这里再次
     // 获取 Token lock；锁会一直覆盖到下面的账号关系及官方投影写入完成。
     account.bound_oauth_account_id = Some(bound_id.clone());
     // 绑定动作也执行客户端级 Token 预检，确保 access_token 不可用时先刷新，
     // 并沿用统一的重新授权错误协议。
-    let bound_oauth_account = match refresh_bound_oauth_account_for_api_key_locked(
-        &account,
-        "api-key-bind",
-        true,
-        false,
+    let bound_oauth_account = match tokio::time::timeout(
+        Duration::from_secs(25),
+        refresh_bound_oauth_account_for_api_key_locked(&account, "api-key-bind", true, false),
     )
     .await
     {
-        Ok(account) => account,
-        Err(error) => {
+        Ok(Ok(account)) => account,
+        Ok(Err(error)) => {
             return Err(crate::modules::codex_account::format_account_switch_error(
                 &bound_id, error,
             ));
+        }
+        Err(_) => {
+            return Err("刷新绑定 OAuth 凭据超时（25s），请检查代理或网络后重试".to_string());
         }
     };
     account.bound_oauth_use_local_gateway = false;
@@ -501,12 +516,16 @@ async fn update_api_key_bound_oauth_account_with_bound(
             &account,
             &bound_oauth_account,
         )?;
-        activate_provider_gateway_after_switch_if_needed(
-            &codex_home,
-            &account,
-            Some(&bound_oauth_account),
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            activate_provider_gateway_after_switch_if_needed(
+                &codex_home,
+                &account,
+                Some(&bound_oauth_account),
+            ),
         )
-        .await?;
+        .await
+        .map_err(|_| "激活实例本地网关超时（15s），请重试或重启实例".to_string())??;
     }
 
     Ok(account)

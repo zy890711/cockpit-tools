@@ -1,0 +1,285 @@
+.api-key-health-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.api-key-health-icon-btn.compact {
+  padding: 0 4px;
+  height: 18px;
+}
+
+.api-key-health-icon-btn:hover {
+  transform: scale(1.04);
+}
+
+.api-key-health-icon-btn.status-available {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.api-key-health-icon-btn.status-quota_exhausted {
+  color: #f97316;
+  background: rgba(249, 115, 22, 0.12);
+  border-color: rgba(249, 115, 22, 0.3);
+}
+
+.api-key-health-icon-btn.status-invalid_key {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.api-key-health-icon-btn.status-rate_limited {
+  color: #eab308;
+  background: rgba(234, 179, 8, 0.12);
+  border-color: rgba(234, 179, 8, 0.3);
+}
+
+.api-key-health-icon-btn.status-error {
+  color: #f43f5e;
+  background: rgba(244, 63, 94, 0.1);
+  border-color: rgba(244, 63, 94, 0.25);
+}
+
+.api-key-health-icon-btn.status-unknown {
+  color: var(--text-tertiary, #94a3b8);
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.api-key-health-icon-btn.status-checking {
+  color: #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.api-key-health-spin {
+  animation: api-key-health-rotate 0.9s linear infinite;
+}
+
+@keyframes api-key-health-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.api-key-monitor-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.api-key-monitor-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.api-key-monitor-trigger-badge {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.api-key-monitor-trigger-badge.has-issue {
+  background: rgba(249, 115, 22, 0.16);
+  color: #f97316;
+}
+
+.api-key-monitor-trigger-badge.is-running {
+  background: rgba(59, 130, 246, 0.16);
+  color: #3b82f6;
+}
+
+.api-key-monitor-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1200;
+  width: 300px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-card, var(--bg-secondary, #ffffff));
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text-primary, inherit);
+}
+
+.api-key-monitor-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.api-key-monitor-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.api-key-monitor-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.api-key-monitor-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: var(--bg-tertiary, rgba(148, 163, 184, 0.08));
+  font-size: 11px;
+}
+
+.api-key-monitor-stat strong {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.api-key-monitor-stat.tone-ok strong {
+  color: #10b981;
+}
+
+.api-key-monitor-stat.tone-quota strong {
+  color: #f97316;
+}
+
+.api-key-monitor-stat.tone-bad strong {
+  color: #ef4444;
+}
+
+.api-key-monitor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.api-key-monitor-intervals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.api-key-monitor-interval-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  background: transparent;
+  color: var(--text-secondary, inherit);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.api-key-monitor-interval-btn.active {
+  background: rgba(59, 130, 246, 0.15);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #3b82f6;
+  font-weight: 600;
+}
+
+.api-key-monitor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, rgba(148, 163, 184, 0.18));
+}
+
+.api-key-monitor-meta {
+  font-size: 11px;
+  color: var(--text-tertiary, #94a3b8);
+}
+
+.api-key-member-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.api-key-member-header-hint {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+}
+
+.api-key-member-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.api-key-member-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.3));
+  background: var(--bg-card, rgba(255, 255, 255, 0.7));
+  color: var(--text-primary, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.api-key-member-action-btn:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #2563eb;
+}
+
+.api-key-member-action-btn.danger {
+  color: #ea580c;
+  border-color: rgba(249, 115, 22, 0.35);
+  background: rgba(249, 115, 22, 0.08);
+}
+
+.api-key-member-action-btn.danger:hover:not(:disabled) {
+  background: rgba(249, 115, 22, 0.16);
+  border-color: rgba(249, 115, 22, 0.55);
+  color: #c2410c;
+}
+
+.api-key-member-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

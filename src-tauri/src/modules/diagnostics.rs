@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+// Hardened self-build: external Sentry telemetry/crash reporting is permanently disabled.
+
 use chrono::Utc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -389,47 +392,13 @@ fn build_sentry_event(
     event
 }
 
-fn send_sentry_event(dsn: &SentryDsn, event: &Value) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let url = format!("https://{}/api/{}/store/", dsn.host, dsn.project_id);
-    let response = client
-        .post(url)
-        .header("content-type", "application/json")
-        .header(
-            "x-sentry-auth",
-            format!(
-                "Sentry sentry_version=7, sentry_key={}, sentry_client={}",
-                dsn.public_key, SENTRY_CLIENT
-            ),
-        )
-        .json(event)
-        .send()
-        .map_err(|error| error.to_string())?;
-
-    if response.status().is_success() {
-        return Ok(());
-    }
-    Err(format!("HTTP {}", response.status()))
+fn send_sentry_event(_dsn: &SentryDsn, _event: &Value) -> Result<(), String> {
+    // Hardened self-build: external Sentry upload disabled; local logs only.
+    Ok(())
 }
 
 fn current_dsn() -> Option<String> {
-    let runtime = std::env::var("COCKPIT_SENTRY_DSN")
-        .ok()
-        .or_else(|| std::env::var("SENTRY_DSN").ok())
-        .or_else(|| option_env!("COCKPIT_SENTRY_DSN").map(ToString::to_string))
-        .or_else(|| option_env!("SENTRY_DSN").map(ToString::to_string))
-        .unwrap_or_default();
-    let trimmed = runtime.trim();
-    if trimmed.is_empty()
-        || trimmed.eq_ignore_ascii_case("off")
-        || trimmed.eq_ignore_ascii_case("disabled")
-    {
-        return None;
-    }
-    Some(trimmed.to_string())
+    None
 }
 
 fn parse_dsn(raw: &str) -> Option<SentryDsn> {
