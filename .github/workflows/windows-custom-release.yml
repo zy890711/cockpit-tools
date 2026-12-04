@@ -1,0 +1,192 @@
+name: Windows Custom Hardened Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "可选：手动触发并发布的 Tag 名（留空则仅验证构建不发 Release）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  hardening-gate:
+    name: "🛡️ Security Hardening Gate"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify local hardening and failover patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 1. WebSocket 必须锁定 127.0.0.1，严禁出现 0.0.0.0
+          if grep -n '0\.0\.0\.0' src-tauri/src/modules/websocket.rs; then
+            echo "ERROR: Found 0.0.0.0 bind in websocket.rs!" >&2
+            exit 1
+          fi
+          grep -q '127\.0\.0\.1' src-tauri/src/modules/websocket.rs
+
+          # 2. 远程公告/广告、赞助商路由改写、Sentry 上报必须仍处于禁用状态
+          grep -q 'Hardened self-build' src-tauri/src/modules/announcement.rs
+          grep -q 'Hardened self-build' src-tauri/src/modules/sponsor_route_sync.rs
+          if grep -q 'reqwest::blocking' src-tauri/src/modules/diagnostics.rs; then
+            echo "ERROR: Sentry upload appears re-enabled in diagnostics.rs!" >&2
+            exit 1
+          fi
+
+          # 3. 确认 credit_balance_exhausted 故障转移和官 Key 巡检仍在
+          grep -q 'credit_balance_exhausted' src-tauri/src/modules/codex_native_api/quota_exhaustion.rs
+          grep -q 'codex_probe_api_key_availability' src-tauri/src/commands/codex_model_provider_commands.rs
+          test -f src/stores/useApiKeyMonitorStore.ts
+          test -f src/components/codex/CodexApiKeyMonitor.tsx
+
+          # 4. 确认自动更新端点已不再指向上游 jlcodes99/cockpit-tools
+          if grep -q 'jlcodes99/cockpit-tools' src-tauri/tauri.conf.json; then
+            echo "ERROR: tauri.conf.json still points updater at upstream repo!" >&2
+            exit 1
+          fi
+          echo "All hardening & custom feature gates passed!"
+
+  build-windows-release:
+    name: "🏗️ Build & Publish Windows x64"
+    needs: hardening-gate
+    runs-on: windows-latest
+    env:
+      WINDOWS_TARGET: x86_64-pc-windows-msvc
+      WINDOWS_BUNDLES: msi,nsis
+      WINDOWS_UPDATER_TARGETS: windows-x86_64-msi,windows-x86_64-nsis
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.WINDOWS_TARGET }}
+
+      - name: Rust build cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Sync versions & build production frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run sync-version
+          npx tsc --noEmit
+          npm exec -- vite build
+
+      - name: Resolve version and tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            PUBLISH="true"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+            PUBLISH="true"
+          else
+            TAG="v${VERSION}"
+            PUBLISH="false"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Build Windows installer & signed updater artifacts
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          npx tauri build --ci \
+            --target "${WINDOWS_TARGET}" \
+            --bundles "${WINDOWS_BUNDLES}" \
+            --config src-tauri/tauri.prebuilt-frontend.conf.json
+
+      - name: Build Windows portable archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/build_windows_portable.cjs \
+            --version "${{ steps.meta.outputs.version }}" \
+            --release-dir "target/${WINDOWS_TARGET}/release" \
+            --output-dir "portable-assets"
+
+      - name: Stage assets and generate updater manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release/stage_release_assets.cjs \
+            --platform windows \
+            --assets-dir "target/${WINDOWS_TARGET}/release/bundle" \
+            --output-dir "release-assets"
+          cp portable-assets/* release-assets/
+
+          cat << 'EOF' > release-notes.md
+          Hardened custom Windows build (auto-built via GitHub Actions).
+          - Security hardening enabled (no remote ads/announcements/sponsor rewrite/Sentry; localhost-only WS)
+          - Official OpenAI API key credit_balance_exhausted failover + scheduled availability monitor + status icons + one-click exclude
+          - OAuth binding timeout protection
+          EOF
+
+          node scripts/release/build_target_latest_json.cjs \
+            --version "${{ steps.meta.outputs.version }}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --assets-dir "release-assets" \
+            --notes-file "release-notes.md" \
+            --published-at "${{ steps.meta.outputs.published_at }}" \
+            --targets "${WINDOWS_UPDATER_TARGETS}" \
+            --output-dir "target-manifests"
+
+          node -e '
+            const fs = require("fs");
+            const nsis = JSON.parse(fs.readFileSync("target-manifests/latest-windows-x86_64-nsis.json", "utf8"));
+            const msi = JSON.parse(fs.readFileSync("target-manifests/latest-windows-x86_64-msi.json", "utf8"));
+            const merged = {
+              version: nsis.version,
+              notes: nsis.notes,
+              pub_date: nsis.pub_date,
+              platforms: {
+                "windows-x86_64": { url: nsis.url, signature: nsis.signature },
+                "windows-x86_64-nsis": { url: nsis.url, signature: nsis.signature },
+                "windows-x86_64-msi": { url: msi.url, signature: msi.signature }
+              }
+            };
+            fs.writeFileSync("target-manifests/latest.json", JSON.stringify(merged, null, 2) + "\n");
+          '
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" \
+              --title "Cockpit Tools ${TAG} (Custom Hardened)" \
+              --notes-file release-notes.md
+          fi
+          gh release upload "${TAG}" release-assets/* target-manifests/*.json --clobber
